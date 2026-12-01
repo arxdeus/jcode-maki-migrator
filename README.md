@@ -4,18 +4,20 @@
 
 ## Использование
 
-Нужны macOS или Linux, Python 3.10+ без сторонних пакетов и `maki` с командами `session export`, `session import`, `session list --json`. Команды запускаются из каталога этого репозитория. Перенос проверен на Maki 0.7.4 и Jcode 1.2.0.
+Поддерживаются macOS и Linux. Для сборки нужен Rust 1.89 или новее. Для переноса нужен `maki` с командами `session export`, `session import` и `session list --json`. Python не требуется. Сквозной перенос проверен на Maki 0.7.4 и Jcode 1.2.0.
+
+Установите CLI из каталога репозитория: `cargo install --locked --path .`. Если установка не нужна, используйте `cargo run --locked --` вместо `jcode-maki-migrator`.
 
 ```sh
 # Найти ID исходной сессии Maki
 maki session list --global --json
 
 # Проверить и перенести Maki → Jcode
-python3 -m migrator maki-to-jcode MAKI_ID --dry-run
-python3 -m migrator maki-to-jcode MAKI_ID --archive ~/maki-export.json
+jcode-maki-migrator maki-to-jcode MAKI_ID --dry-run
+jcode-maki-migrator maki-to-jcode MAKI_ID --archive ~/maki-export.json
 
 # Перенести Jcode → Maki (полный ID, без суффикса .json)
-python3 -m migrator jcode-to-maki JCODE_ID
+jcode-maki-migrator jcode-to-maki JCODE_ID
 ```
 
 Полный ID Jcode соответствует имени файла в `${JCODE_HOME:-$HOME/.jcode}/sessions/` без `.json`. `--jcode-home DIR` заменяет этот домашний каталог, а `--maki PATH` выбирает исполняемый файл Maki. Maki использует действующие для процесса переменные XDG. По умолчанию берётся каталог исходного проекта, если он записан, иначе текущий каталог. Если проект переехал, укажите `--cwd /новый/путь`.
@@ -30,7 +32,7 @@ python3 -m migrator jcode-to-maki JCODE_ID
 ## Проверки
 
 ```sh
-python3 -m unittest discover -s tests -v
+cargo test --locked
 # Дополнительно проверить обе стороны через реальные CLI в изолированных каталогах
-RUN_NATIVE_TESTS=1 python3 -m unittest discover -s tests -v
+cargo test --locked -- --include-ignored
 ```

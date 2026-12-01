@@ -86,10 +86,10 @@ fn run(
         bail!("Maki session {operation} failed ({})", output.status);
     }
     // As with subprocess.run, an early close of stdin is not itself a failure.
-    if let Some(Err(error)) = written {
-        if error.kind() != ErrorKind::BrokenPipe {
-            bail!("Could not write to Maki session {operation}");
-        }
+    if let Some(Err(error)) = written
+        && error.kind() != ErrorKind::BrokenPipe
+    {
+        bail!("Could not write to Maki session {operation}");
     }
     String::from_utf8(output.stdout)
         .map_err(|_| anyhow::anyhow!("Maki session {operation} returned invalid UTF-8"))
@@ -310,7 +310,8 @@ mod tests {
     }
 
     #[test]
-    fn native_round_trip_if_installed() {
+    #[ignore = "requires an installed maki binary"]
+    fn native_round_trip() {
         let binary = std::env::var_os("PATH").and_then(|path| {
             std::env::split_paths(&path)
                 .map(|dir| dir.join("maki"))
@@ -321,7 +322,7 @@ mod tests {
                         })
                 })
         });
-        let Some(native) = binary else { return };
+        let native = binary.expect("maki binary is required for this test");
         let root = tempfile::tempdir().unwrap();
         let quote = |path: &Path| format!("'{}'", path.to_str().unwrap().replace('\'', "'\"'\"'"));
         let mut wrapper = String::new();

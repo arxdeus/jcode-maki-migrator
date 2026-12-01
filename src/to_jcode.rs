@@ -103,7 +103,7 @@ fn base64_valid(data: &str) -> bool {
         GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true),
     );
     let unpadded = data.trim_end_matches('=');
-    let encoded = if unpadded.len() % 4 == 0 {
+    let encoded = if unpadded.len().is_multiple_of(4) {
         unpadded
     } else {
         data
@@ -128,18 +128,16 @@ fn convert_block(
             let source = &block["source"];
             if let (Some(media), Some(data)) =
                 (source["media_type"].as_str(), source["data"].as_str())
+                && source.get("type").is_none_or(|v| v == "base64")
+                && matches!(
+                    media,
+                    "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+                )
+                && base64_valid(data)
             {
-                if source.get("type").is_none_or(|v| v == "base64")
-                    && matches!(
-                        media,
-                        "image/png" | "image/jpeg" | "image/gif" | "image/webp"
-                    )
-                    && base64_valid(data)
-                {
-                    return Ok(Some(
-                        json!({"type": "image", "media_type": media, "data": data}),
-                    ));
-                }
+                return Ok(Some(
+                    json!({"type": "image", "media_type": media, "data": data}),
+                ));
             }
         }
         "tool_use" | "tool_result" => {
@@ -274,10 +272,9 @@ fn resolve_tools(messages: &mut [Message], warnings: &mut Vec<String>) -> Result
                 "tool_use" => Some("id"),
                 "tool_result" => Some("tool_use_id"),
                 _ => None,
-            } {
-                if let Some(id) = token(&block[key]) {
-                    *counts.entry((kind, id)).or_insert(0) += 1;
-                }
+            } && let Some(id) = token(&block[key])
+            {
+                *counts.entry((kind, id)).or_insert(0) += 1;
             }
         }
     }

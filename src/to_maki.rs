@@ -94,19 +94,18 @@ fn normalize(value: &Value, path: String, warnings: &mut Vec<String>) -> Option<
         Some("image") => {
             if let (Some(media), Some(data)) =
                 (value["media_type"].as_str(), value["data"].as_str())
-            {
-                if matches!(
+                && matches!(
                     media,
                     "image/png" | "image/jpeg" | "image/gif" | "image/webp"
-                ) && valid_base64(data)
-                {
-                    return Some(Block {
-                        path,
-                        data: json!({"type": "image", "source": {
-                            "type": "base64", "media_type": media, "data": data,
-                        }}),
-                    });
-                }
+                )
+                && valid_base64(data)
+            {
+                return Some(Block {
+                    path,
+                    data: json!({"type": "image", "source": {
+                        "type": "base64", "media_type": media, "data": data,
+                    }}),
+                });
             }
             warnings.push(format!("{path}: unsupported or malformed image omitted"));
             return None;
