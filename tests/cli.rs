@@ -127,15 +127,15 @@ fn preserves_conversation_through_both_native_agents() -> Result<()> {
     let sandbox = Sandbox::new()?;
     let transcript = json!({
         "format": 1,
-        "title": "Синтетическая сессия",
+        "title": "Synthetic session ☃",
         "messages": [
             {"role": "user", "content": [
-                {"type": "text", "text": "Вопрос из Maki"},
+                {"type": "text", "text": "Question from Maki ☃"},
                 {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": PNG}}
             ]},
             {"role": "assistant", "content": [{"type": "tool_use", "id": "call_fixture", "name": "inspect_test", "input": {"value": 42}}]},
             {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call_fixture", "content": "fixture result"}]},
-            {"role": "assistant", "content": [{"type": "text", "text": "Ответ из Maki"}]}
+            {"role": "assistant", "content": [{"type": "text", "text": "Answer from Maki ☃"}]}
         ]
     });
     let mut import = sandbox.command("maki");
@@ -186,9 +186,9 @@ fn preserves_conversation_through_both_native_agents() -> Result<()> {
 
     let mut replay = sandbox.command("jcode");
     replay.args(["--no-update", "replay", "--export", jcode_id]);
-    assert!(sandbox.run(replay, None)?.contains("Ответ из Maki"));
+    assert!(sandbox.run(replay, None)?.contains("Answer from Maki ☃"));
 
-    let late = json!({"id": "msg_fixture_late", "role": "user", "content": [{"type": "text", "text": "Хвост журнала"}]});
+    let late = json!({"id": "msg_fixture_late", "role": "user", "content": [{"type": "text", "text": "Message from the journal ☃"}]});
     let journal = json!({
         "meta": {"title": snapshot["title"], "updated_at": snapshot["updated_at"],
                  "working_dir": snapshot["working_dir"], "status": "Closed",
@@ -200,7 +200,11 @@ fn preserves_conversation_through_both_native_agents() -> Result<()> {
     fs::write(&journal_path, &journal_bytes)?;
     let mut replay = sandbox.command("jcode");
     replay.args(["--no-update", "replay", "--export", jcode_id]);
-    assert!(sandbox.run(replay, None)?.contains("Хвост журнала"));
+    assert!(
+        sandbox
+            .run(replay, None)?
+            .contains("Message from the journal ☃")
+    );
 
     let archive = sandbox.root().join("jcode-export.json");
     let mut backward = sandbox.command(MIGRATOR);

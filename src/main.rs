@@ -269,7 +269,7 @@ mod tests {
 
         let root = tempfile::tempdir()?;
         let path = root.path().join("archive.json");
-        let original = serde_json::json!({"title": "Сессия"});
+        let original = serde_json::json!({"title": "Session ☃"});
         write_archive(&path, &original)?;
         assert_eq!(
             serde_json::from_slice::<Value>(&fs::read(&path)?)?,

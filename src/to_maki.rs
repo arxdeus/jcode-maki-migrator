@@ -393,7 +393,7 @@ mod tests {
         let mut success = result("t1", "one");
         success["is_error"] = json!(false);
         let src = json!({"title": "Synthetic", "model": "synthetic-model", "messages": [
-            message("user", vec![text("before"), json!({"type": "image", "media_type": "image/png", "data": PNG}), text("после")]),
+            message("user", vec![text("before"), json!({"type": "image", "media_type": "image/png", "data": PNG}), text("after ☃")]),
             assistant,
             message("user", vec![success]),
             message("user", vec![failure.clone()]),
@@ -411,7 +411,7 @@ mod tests {
                     vec![
                         text("before"),
                         json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": PNG}}),
-                        text("после")
+                        text("after ☃")
                     ]
                 ),
                 assistant,

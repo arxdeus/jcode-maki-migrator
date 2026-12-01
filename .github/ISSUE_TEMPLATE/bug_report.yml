@@ -1,0 +1,34 @@
+name: Migration bug
+description: Report a migration failure or missing session history
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Do not attach real sessions, `--archive` files, or logs containing secrets.
+        Use synthetic history and replace private paths and identifiers.
+  - type: dropdown
+    id: direction
+    attributes:
+      label: Migration direction
+      options:
+        - Maki → Jcode
+        - Jcode → Maki
+        - Installation or build
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions and platform
+      description: Include the migrator, Maki, and Jcode versions, OS, and architecture.
+      placeholder: "0.1.0, Maki 0.7.4, Jcode 1.2.0, macOS arm64"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include commands with synthetic IDs, the expected result, and what actually happened.
+    validations:
+      required: true
