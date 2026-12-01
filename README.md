@@ -6,7 +6,7 @@
 
 ### Prebuilt binaries
 
-With access to the repository, open [GitHub Releases](https://github.com/arxdeus/jcode-maki-migrator/releases) and download the archive for your platform and the shared `SHA256SUMS` file from the same release. Archives are named `jcode-maki-migrator-vVERSION-TARGET.tar.gz`. The initial version is `v0.1.0`.
+Open [GitHub Releases](https://github.com/arxdeus/jcode-maki-migrator/releases) and download the archive for your platform and the shared `SHA256SUMS` file from the same release. Archives are named `jcode-maki-migrator-vVERSION-TARGET.tar.gz`. The initial version is `v0.1.0`.
 
 | System | Architecture | `TARGET` |
 | --- | --- | --- |
