@@ -7,11 +7,13 @@ import binascii
 from collections import Counter
 from copy import deepcopy
 import json
+import re
 
 
 _IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")
 _INTERNAL_PREFIXES = ("<system-reminder>", "[Scheduled task]\n")
 _TOOL_FIELDS = {"tool_use": "id", "tool_result": "tool_use_id"}
+_TOOL_TOKEN = re.compile(r"[A-Za-z0-9_-]+")
 _Row = tuple[str, list[tuple[str, dict]]]
 
 
@@ -59,7 +61,7 @@ def _block(block: object, location: str, warnings: list[str]) -> dict | None:
 def _tool_id(block: dict) -> str | None:
     field = _TOOL_FIELDS.get(block["type"])
     value = block.get(field) if field else None
-    return value if _nonempty(value) else None
+    return value if isinstance(value, str) and _TOOL_TOKEN.fullmatch(value) else None
 
 
 def _fallback(block: dict) -> dict:
@@ -69,7 +71,7 @@ def _fallback(block: dict) -> dict:
     label = "tool call" if kind == "tool_use" else "tool result"
     payload = {key: value for key, value in block.items() if key != "type"}
     return {"type": "text", "text": f"[Jcode historical {label}, not replayed] "
-            + json.dumps(payload, ensure_ascii=False)}
+            + json.dumps(payload, ensure_ascii=False, allow_nan=False)}
 
 
 def _coalesce_results(rows: list[_Row]) -> list[_Row]:
@@ -86,15 +88,16 @@ def _coalesce_results(rows: list[_Row]) -> list[_Row]:
         ids.discard(None)
         if not ids:
             continue
-        result_blocks = rows[pos][1]
-        if not any(block["type"] == "tool_result" for _, block in result_blocks):
+        result_blocks = list(rows[pos][1])
+        if result_blocks[0][1]["type"] != "tool_result":
             continue
         grouped.append(("user", result_blocks))
         pos += 1
         while pos < len(rows) and rows[pos][0] == "user":
             following = rows[pos][1]
             first = following[0][1]
-            if first["type"] != "tool_result" or _tool_id(first) not in ids:
+            if (result_blocks[-1][1]["type"] != "tool_result"
+                    or first["type"] != "tool_result" or _tool_id(first) not in ids):
                 break
             result_blocks.extend(following)
             pos += 1
@@ -113,13 +116,21 @@ def _finish_tools(rows: list[_Row], warnings: list[str]) -> list[dict]:
         next_role, next_blocks = rows[index + 1]
         if role != "assistant" or next_role != "user":
             continue
-        calls = {_tool_id(b) for _, b in blocks if b["type"] == "tool_use"
-                 and _nonempty(b["name"]) and isinstance(b["input"], dict)}
-        results = {_tool_id(b) for _, b in next_blocks if b["type"] == "tool_result"
-                   and isinstance(b["content"], str)
-                   and (b["is_error"] is None or isinstance(b["is_error"], bool))}
-        paired.update(tool_id for tool_id in (calls & results) - {None}
-                      if all(counter[tool_id] == 1 for counter in counts.values()))
+        calls = [b for _, b in blocks if b["type"] == "tool_use"]
+        results = [b for _, b in next_blocks if b["type"] == "tool_result"]
+        if not calls or not results or [b for _, b in next_blocks[:len(results)]] != results:
+            continue
+        ids = {_tool_id(b) for b in calls}
+        if (None in ids or ids != {_tool_id(b) for b in results}
+                or any(counts[kind][tool_id] != 1 for kind in counts for tool_id in ids)):
+            continue
+        if not all(isinstance(b["name"], str) and _TOOL_TOKEN.fullmatch(b["name"])
+                   and isinstance(b["input"], dict) for b in calls):
+            continue
+        if not all(isinstance(b["content"], str) and
+                   (b["is_error"] is None or isinstance(b["is_error"], bool)) for b in results):
+            continue
+        paired.update(ids)
 
     messages = []
     for role, blocks in rows:
@@ -128,8 +139,7 @@ def _finish_tools(rows: list[_Row], warnings: list[str]) -> list[dict]:
             kind = block["type"]
             if kind in _TOOL_FIELDS:
                 if _tool_id(block) not in paired:
-                    warnings.append(f"{location}: {kind} has no valid unique pair in an "
-                                    "adjacent tool round; preserved as text")
+                    warnings.append(f"{location}: {kind} is not in a complete, ordered tool round; preserved as text")
                     block = _fallback(block)
                 elif kind == "tool_result" and not block["is_error"]:
                     block = {key: value for key, value in block.items() if key != "is_error"}
@@ -182,5 +192,5 @@ def convert(snapshot: dict) -> tuple[dict, list[str]]:
 
     transcript["messages"] = _finish_tools(_coalesce_results(rows), warnings)
     if not transcript["messages"]:
-        warnings.append("No portable messages remain; Maki cannot import an empty transcript")
+        raise ValueError("Jcode snapshot contains no importable messages")
     return transcript, warnings

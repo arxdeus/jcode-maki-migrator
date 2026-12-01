@@ -73,8 +73,8 @@ class ToMakiTests(unittest.TestCase):
         out, warnings = convert({"messages": rows})
         self.assertEqual(len(out["messages"]), len(rows))
         blocks = [b for m in out["messages"] for b in m["content"]]
-        self.assertEqual([b for b in blocks if b["type"] != "text"], [call("good"), result("good")])
-        self.assertEqual(len(warnings), 9)
+        self.assertTrue(all(b["type"] == "text" for b in blocks))
+        self.assertEqual(len(warnings), 11)
         self.assertIn('"id": "unfinished"', blocks[-1]["text"])
         self.assertIn('"tool_use_id": "orphan"', blocks[0]["text"])
 
@@ -83,6 +83,16 @@ class ToMakiTests(unittest.TestCase):
         out, warnings = convert({"messages": rows})
         self.assertEqual(len(warnings), 4)
         self.assertTrue(all(b["type"] == "text" for m in out["messages"] for b in m["content"]))
+
+    def test_tool_results_after_ordinary_text_render_as_notes_without_reordering(self):
+        rows = [message("assistant", call("first"), call("second")),
+                message("user", result("first"), text("between")),
+                message("user", result("second"))]
+        out, warnings = convert({"messages": rows})
+        self.assertEqual(len(out["messages"]), len(rows))
+        self.assertEqual(len(warnings), 4)
+        self.assertTrue(all(b["type"] == "text" for m in out["messages"] for b in m["content"]))
+        self.assertEqual(out["messages"][1]["content"][1], text("between"))
 
     def test_reminders_hidden_roles_and_provider_state_are_not_copied(self):
         src = {
@@ -120,8 +130,7 @@ class ToMakiTests(unittest.TestCase):
         self.assertEqual(len(warnings), 5)
 
     def test_empty_and_malformed_snapshot(self):
-        out, warnings = convert({"messages": []})
-        self.assertEqual(out["messages"], [])
-        self.assertIn("empty transcript", warnings[0])
+        with self.assertRaisesRegex(ValueError, "no importable messages"):
+            convert({"messages": []})
         with self.assertRaisesRegex(ValueError, "messages array"):
             convert({"messages": None})
