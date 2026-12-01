@@ -1,0 +1,181 @@
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: macos-15
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Validate version, test and build natively
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "jcode-maki-migrator") | .version')
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" != "refs/tags/v$version" ]]; then
+            echo "Release tag must be v$version (Cargo package version)" >&2
+            exit 1
+          fi
+          rust_host=$(rustc -vV | sed -n 's/^host: //p')
+          [[ "$rust_host" == "$TARGET" ]]
+          cargo test --locked --target "$TARGET"
+          cargo build --release --locked --target "$TARGET"
+          scripts/package-release.sh "$version" "$TARGET" \
+            "target/$TARGET/release/jcode-maki-migrator" dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-target-${{ matrix.target }}
+          overwrite: true
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  bundle:
+    name: Assemble release artifacts
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: release-target-*
+          path: dist
+          merge-multiple: true
+      - name: Generate SHA256SUMS
+        working-directory: dist
+        shell: bash
+        run: |
+          export LC_ALL=C
+          shopt -s nullglob
+          archives=(jcode-maki-migrator-v*.tar.gz)
+          [[ ${#archives[@]} == 4 ]]
+          sha256sum -- "${archives[@]}" > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-bundle
+          overwrite: true
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Publish GitHub release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: bundle
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-bundle
+          path: dist
+      - name: Verify tag and assets, then publish the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          GH_PROMPT_DISABLED: '1'
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          tag=$GITHUB_REF_NAME
+          version=$(cargo metadata --locked --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "jcode-maki-migrator") | .version')
+          [[ "$tag" == "v$version" && "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          verify_tag() {
+            local refs sha
+            refs=$(git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+              ls-remote --exit-code origin "refs/tags/$tag" "refs/tags/$tag^{}")
+            # Annotated tags include a peeled ref, which identifies the commit.
+            sha=$(awk -v ref="refs/tags/$tag" '$2 == ref {direct=$1} $2 == ref "^{}" {peeled=$1}
+              END {print (peeled ? peeled : direct)}' <<< "$refs")
+            [[ "$sha" == "$(git rev-parse HEAD)" ]]
+          }
+          verify_tag
+
+          cd dist
+          export LC_ALL=C
+          archives=(
+            "jcode-maki-migrator-$tag-aarch64-apple-darwin.tar.gz"
+            "jcode-maki-migrator-$tag-aarch64-unknown-linux-gnu.tar.gz"
+            "jcode-maki-migrator-$tag-x86_64-apple-darwin.tar.gz"
+            "jcode-maki-migrator-$tag-x86_64-unknown-linux-gnu.tar.gz"
+          )
+          sha256sum -- "${archives[@]}" | diff -u SHA256SUMS -
+          files=("${archives[@]}" SHA256SUMS)
+
+          release_state() {
+            gh api --paginate --slurp 'repos/{owner}/{repo}/releases?per_page=100' |
+              jq -er --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] |
+                if any(.[]; .draft == false) then "published"
+                elif length == 1 then "draft"
+                elif length == 0 then "missing"
+                else error("multiple drafts for tag") end'
+          }
+          state=$(release_state)
+          case "$state" in
+            published) echo "Release $tag is already published; leaving it untouched."; exit 0 ;;
+            missing) gh release create "$tag" --verify-tag --draft --title "$tag" --generate-notes ;;
+          esac
+
+          # Refuse to overwrite any existing asset. A retry can resume a draft
+          # if its previously uploaded assets match the bundle byte for byte.
+          manifest=$(gh release view "$tag" --json isDraft,assets)
+          if [[ "$(jq -er '.isDraft | tostring' <<< "$manifest")" == false ]]; then
+            echo "Release $tag is already published; leaving it untouched."
+            exit 0
+          fi
+          expected=$(printf '%s\n' "${files[@]}" | jq -Rsc 'split("\n")[:-1]')
+          jq -e --argjson expected "$expected" \
+            '[.assets[].name] - $expected == []' <<< "$manifest" >/dev/null
+          existing=$(jq -r '.assets[].name' <<< "$manifest")
+          for file in "${files[@]}"; do
+            if ! grep -Fxq -- "$file" <<< "$existing"; then
+              gh release upload "$tag" "$file"
+            fi
+          done
+          downloaded=$(mktemp -d)
+          trap 'rm -rf "$downloaded"' EXIT
+          gh release download "$tag" --pattern '*' --dir "$downloaded"
+          if ! diff -qr . "$downloaded"; then
+            echo "Draft assets do not match this bundle. Review the draft before retrying." >&2
+            exit 1
+          fi
+          verify_tag
+          state=$(release_state)
+          case "$state" in
+            draft) gh release edit "$tag" --draft=false ;;
+            published) echo "Release $tag is already published; leaving it untouched." ;;
+            *) echo "Draft release $tag disappeared before publication." >&2; exit 1 ;;
+          esac
