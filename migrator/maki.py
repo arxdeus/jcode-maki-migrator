@@ -4,9 +4,12 @@ import json
 from pathlib import Path
 import re
 import subprocess
+from uuid import UUID
 
 
-_SESSION_ID = re.compile(r"[A-Za-z0-9]+")
+_PLAIN_ID = re.compile(r"[A-Za-z0-9]+")
+_LEGACY_ID = re.compile(r"(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})")
+_BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 
 def _run(
@@ -39,8 +42,21 @@ def _run(
 
 
 def _validate_id(session_id: str) -> None:
-    if not isinstance(session_id, str) or not _SESSION_ID.fullmatch(session_id):
-        raise ValueError("Invalid Maki session ID: expected ASCII letters and digits")
+    if not isinstance(session_id, str) or not (
+        _PLAIN_ID.fullmatch(session_id) or _LEGACY_ID.fullmatch(session_id)
+    ):
+        raise ValueError("Invalid Maki session ID: expected an alphanumeric ID or legacy UUID")
+
+
+def _canonical_id(legacy_id: str) -> str:
+    raw = UUID(legacy_id).bytes
+    leading_zeros = len(raw) - len(raw.lstrip(b"\0"))
+    number = int.from_bytes(raw, "big")
+    digits = []
+    while number:
+        number, remainder = divmod(number, 58)
+        digits.append(_BASE58[remainder])
+    return "1" * leading_zeros + "".join(reversed(digits))
 
 
 def _read_json(output: str, operation: str) -> object:
@@ -67,7 +83,11 @@ def describe(session_id: str, *, binary: str = "maki") -> dict | None:
     sessions = _read_json(output, "list")
     if not isinstance(sessions, list) or not all(isinstance(row, dict) for row in sessions):
         raise ValueError("Maki session list did not return an array of JSON objects")
-    return next((row for row in sessions if row.get("id") == session_id), None)
+    exact = next((row for row in sessions if row.get("id") == session_id), None)
+    if exact is None and _LEGACY_ID.fullmatch(session_id):
+        canonical = _canonical_id(session_id)
+        return next((row for row in sessions if row.get("id") == canonical), None)
+    return exact
 
 
 def import_session(transcript: dict, *, cwd: Path, binary: str = "maki") -> str:
@@ -81,6 +101,6 @@ def import_session(transcript: dict, *, cwd: Path, binary: str = "maki") -> str:
     except (TypeError, ValueError, RecursionError):
         raise ValueError("Maki transcript could not be encoded as JSON") from None
     session_id = _run("import", binary=binary, cwd=cwd, payload=payload).strip()
-    if not _SESSION_ID.fullmatch(session_id):
+    if not (_PLAIN_ID.fullmatch(session_id) or _LEGACY_ID.fullmatch(session_id)):
         raise ValueError("Maki session import did not return a valid session ID")
     return session_id

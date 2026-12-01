@@ -4,7 +4,7 @@
 
 ## Использование
 
-Нужны Python 3.10+ без сторонних пакетов и `maki` с командами `session export`, `session import`, `session list --json`. Команды запускаются из каталога этого репозитория.
+Нужны macOS или Linux, Python 3.10+ без сторонних пакетов и `maki` с командами `session export`, `session import`, `session list --json`. Команды запускаются из каталога этого репозитория. Перенос проверен на Maki 0.7.4 и Jcode 1.2.0.
 
 ```sh
 # Найти ID исходной сессии Maki

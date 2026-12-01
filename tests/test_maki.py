@@ -92,6 +92,15 @@ class MakiTests(unittest.TestCase):
             self.assertIsNone(maki.describe("old123", binary="custom maki"))
         self.assertEqual(run.call_args.args[0], ["custom maki", "session", "list", "--global", "--json"])
 
+    def test_legacy_uuid_is_accepted_and_matched_to_a_listed_canonical_id(self):
+        legacy = "00000000-0000-0000-0000-000000000001"
+        listed = {"id": "1111111111111112", "cwd": "/project"}
+        with patch.object(maki.subprocess, "run", return_value=subprocess.CompletedProcess(
+            [], 0, json.dumps([listed]).encode(), b""
+        )):
+            self.assertEqual(maki.describe(legacy), listed)
+            self.assertEqual(maki.describe(legacy.replace("-", "")), listed)
+
     @unittest.skipUnless(MAKI_BINARY, "native maki binary not installed")
     def test_native_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:

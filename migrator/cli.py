@@ -69,7 +69,8 @@ def _write_archive(path: Path, source: dict) -> None:
 
 def _migrate(args: argparse.Namespace) -> None:
     configured_home = os.environ.get("JCODE_HOME")
-    home = (args.jcode_home or Path(configured_home or "~/.jcode")).expanduser().resolve()
+    default_home = "~/.jcode" if configured_home is None else configured_home
+    home = (args.jcode_home or Path(default_home)).expanduser().resolve()
     executable = args.maki
     if os.sep in executable or (os.altsep and os.altsep in executable):
         executable = str(Path(executable).expanduser().absolute())
@@ -102,7 +103,8 @@ def _migrate(args: argparse.Namespace) -> None:
 
     if args.direction == "maki-to-jcode":
         jcode.save(home, destination)
-        prefix = ["env", f"JCODE_HOME={home}"] if args.jcode_home is not None else []
+        use_custom_home = args.jcode_home is not None or configured_home is not None
+        prefix = ["env", f"JCODE_HOME={home}"] if use_custom_home else []
         print(shlex.join([*prefix, "jcode", "-C", str(cwd), "--resume", destination_id]))
     else:
         target_id = maki.import_session(destination, cwd=cwd, binary=executable)
