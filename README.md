@@ -1,38 +1,77 @@
-# Мигратор сессий Maki ↔ Jcode
+# Maki ↔ Jcode Session Migrator
 
-Копирует сохранённую беседу в новую сессию другого агента и печатает команду для её продолжения. Исходная сессия не удаляется и не заменяется. Перенос выполняется локально: мигратор не запускает модель и не выполняет вызовы инструментов из истории.
+`jcode-maki-migrator` copies a saved conversation to a new session in the other agent and prints the command to resume it. It leaves the original session intact. Migration runs locally: the migrator does not call a model or replay tool calls from the conversation.
 
-## Использование
+## Install
 
-Поддерживаются macOS и Linux. Для сборки нужен Rust 1.89 или новее. Для переноса нужен `maki` с командами `session export`, `session import` и `session list --json`. Python не требуется. Сквозной перенос проверен на Maki 0.7.4 и Jcode 1.2.0.
+### Prebuilt binaries
 
-Установите CLI из каталога репозитория: `cargo install --locked --path .`. Если установка не нужна, используйте `cargo run --locked --` вместо `jcode-maki-migrator`.
+With access to the repository, open [GitHub Releases](https://github.com/arxdeus/jcode-maki-migrator/releases) and download the archive for your platform and the shared `SHA256SUMS` file from the same release. Archives are named `jcode-maki-migrator-vVERSION-TARGET.tar.gz`. The initial version is `v0.1.0`.
+
+| System | Architecture | `TARGET` |
+| --- | --- | --- |
+| Linux | x86_64 | `x86_64-unknown-linux-gnu` |
+| Linux | arm64 | `aarch64-unknown-linux-gnu` |
+| macOS | x86_64 (Intel) | `x86_64-apple-darwin` |
+| macOS | arm64 (Apple Silicon) | `aarch64-apple-darwin` |
+
+From the download directory, verify the checksum before extracting and installing. Replace `archive` with the name of the file you downloaded:
 
 ```sh
-# Найти ID исходной сессии Maki
+archive=jcode-maki-migrator-v0.1.0-aarch64-apple-darwin.tar.gz
+awk -v file="$archive" '$2 == file || $2 == "*" file' SHA256SUMS |
+  shasum -a 256 -c &&
+  tar -xzf "$archive" &&
+  mkdir -p "$HOME/.local/bin" &&
+  install -m 755 jcode-maki-migrator "$HOME/.local/bin/"
+```
+
+On Linux, you can use `sha256sum -c` instead of `shasum -a 256 -c`. Make sure `$HOME/.local/bin` is on your `PATH`, or run the binary by its full path.
+
+### Build from source
+
+You need Rust 1.89 or newer. From the repository root, run:
+
+```sh
+cargo install --locked --path .
+```
+
+To run without installing, replace `jcode-maki-migrator` in the examples with `cargo run --locked --`. Python is not required.
+
+## Usage
+
+Migration requires `maki` with `session export`, `session import`, and `session list --json`. You also need the destination agent's CLI to resume the conversation. Close the source session before migrating so the source agent does not change the history while it is being read.
+
+```sh
+# Maki → Jcode: find the source session, preview, then migrate
 maki session list --global --json
-
-# Проверить и перенести Maki → Jcode
 jcode-maki-migrator maki-to-jcode MAKI_ID --dry-run
-jcode-maki-migrator maki-to-jcode MAKI_ID --archive ~/maki-export.json
+jcode-maki-migrator maki-to-jcode MAKI_ID
 
-# Перенести Jcode → Maki (полный ID, без суффикса .json)
+# Jcode → Maki: preview, then migrate
+jcode-maki-migrator jcode-to-maki JCODE_ID --dry-run
 jcode-maki-migrator jcode-to-maki JCODE_ID
 ```
 
-Полный ID Jcode соответствует имени файла в `${JCODE_HOME:-$HOME/.jcode}/sessions/` без `.json`. `--jcode-home DIR` заменяет этот домашний каталог, а `--maki PATH` выбирает исполняемый файл Maki. Maki использует действующие для процесса переменные XDG. По умолчанию берётся каталог исходного проекта, если он записан, иначе текущий каталог. Если проект переехал, укажите `--cwd /новый/путь`.
+Replace `MAKI_ID` and `JCODE_ID` with the full source session IDs. For Jcode, use the filename in `$JCODE_HOME/sessions/` (default: `~/.jcode/sessions/`) without the `.json` suffix. After a successful migration, run the printed command to resume the conversation. Each successful migration creates a new session ID, even when you migrate the same source again.
 
-## Что сохраняется
+Both commands accept:
 
-- Порядок сообщений пользователя и ассистента, текст, поддерживаемые изображения, совместимые пары вызовов инструментов и результатов, заголовок и каталог проекта. При переносе из Jcode учитываются записи в журнале JSONL, ещё не попавшие в основной снимок.
-- Внутренние настройки агентов, режимы разрешений, планы swarm и состояние провайдера не переносятся. Несовместимые блоки могут быть преобразованы или пропущены с предупреждением. Дата импорта в Maki выставляется нативным CLI. Старые сообщения, отсутствующие в доступном экспорте Maki после сжатия, мигратор не восстанавливает.
-- `--strict` отменяет перенос при предупреждениях конвертера. `--dry-run` не создаёт целевую сессию и архив. Рекомендуется закрыть исходную сессию перед переносом. Каждый успешный перенос создаёт новый ID, в том числе при повторном запуске.
-- `--archive FILE` сохраняет то, что мигратор получил от источника: переносимый JSON Maki или снимок Jcode после применения журнала. Архив создаётся перед импортом с ограниченными правами доступа, без перезаписи, и остаётся при ошибке импорта. Он может содержать приватную переписку и данные из результатов инструментов.
+- `--dry-run`: preview the conversion without creating a destination session or archive.
+- `--strict`: stop if the converter reports compatibility warnings. You can combine this with `--dry-run`.
+- `--cwd DIR`: choose an existing project directory, for example if the project moved. Otherwise, the migrator uses the recorded project directory or, if none was recorded, the current directory.
+- `--jcode-home DIR`: override the Jcode data directory. Maki uses the XDG environment variables inherited by the process.
+- `--maki EXECUTABLE`: choose the Maki executable (default: `maki` from `PATH`).
+- `--archive FILE`: save the source data in a separate JSON file before importing.
 
-## Проверки
+For help, run `jcode-maki-migrator --help`, `jcode-maki-migrator maki-to-jcode --help`, or `jcode-maki-migrator jcode-to-maki --help`.
 
-```sh
-cargo test --locked
-# Дополнительно проверить обе стороны через реальные CLI в изолированных каталогах
-cargo test --locked -- --include-ignored
-```
+## History and privacy
+
+- Migration preserves user and assistant message order, text, supported images, compatible tool call and result pairs, the title, and the project directory. When reading Jcode, it also applies JSONL journal entries not yet incorporated into the snapshot.
+- Internal agent settings, permission modes, hidden reasoning, swarm plans, and provider state do not carry over. The converter may transform or skip incompatible blocks and report warnings. The native Maki CLI sets the import date. The migrator cannot recover older messages that Maki's export no longer includes after compaction.
+- `--archive` saves the Maki export or the Jcode snapshot after applying the journal, not just the messages that survived conversion. It creates a file with restricted permissions, never overwrites an existing file, and leaves the archive in place if import fails. Both archives and destination sessions may contain private conversations and tool results. Do not commit them or attach them to issue reports.
+
+## Development
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks and the release process, and [CHANGELOG.md](CHANGELOG.md) for changes by version.
