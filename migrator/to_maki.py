@@ -51,7 +51,8 @@ def _block(block: object, location: str, warnings: list[str]) -> dict | None:
         return {"type": kind, "tool_use_id": block.get("tool_use_id"),
                 "content": block.get("content"), "is_error": block.get("is_error")}
     # Report the type, not reasoning, encrypted state, or internal payloads.
-    warnings.append(f"{location}: unsupported or malformed {kind!r} block omitted")
+    label = kind if isinstance(kind, str) and kind.isidentifier() else "unknown"
+    warnings.append(f"{location}: unsupported or malformed {label} block omitted")
     return None
 
 

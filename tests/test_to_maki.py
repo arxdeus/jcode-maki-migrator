@@ -78,6 +78,12 @@ class ToMakiTests(unittest.TestCase):
         self.assertIn('"id": "unfinished"', blocks[-1]["text"])
         self.assertIn('"tool_use_id": "orphan"', blocks[0]["text"])
 
+    def test_duplicate_ids_across_rounds_are_inert(self):
+        rows = [message("assistant", call("reused")), message("user", result("reused"))] * 2
+        out, warnings = convert({"messages": rows})
+        self.assertEqual(len(warnings), 4)
+        self.assertTrue(all(b["type"] == "text" for m in out["messages"] for b in m["content"]))
+
     def test_reminders_hidden_roles_and_provider_state_are_not_copied(self):
         src = {
             "title": "old title", "custom_title": "chosen title", "working_dir": "/private",
