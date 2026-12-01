@@ -112,3 +112,27 @@ class ToJcodeTests(unittest.TestCase):
                      {"format": 1, "messages": [message("system", text("no"))]}):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 convert(data, session_id="test", cwd=Path("/project"))
+
+    def test_hidden_messages_do_not_replay_or_close_tool_batches(self):
+        converted, warnings = snapshot(
+            message("user", text("expanded prompt"), display_text="visible input"),
+            message("assistant", call("a")),
+            message("user", text("external observation"), kind="observation"),
+            message("user", text("synthetic prompt"), display_text=""),
+            message("user", result("a")),
+            model="custom-provider:some-model",
+        )
+        blocks = [block for msg in converted["messages"] for block in msg["content"]]
+        self.assertEqual(blocks[0], text("visible input"))
+        self.assertTrue(all(block["type"] == "text" for block in blocks))
+        self.assertNotIn("model", converted)
+        for value in ("expanded prompt", "external observation", "synthetic prompt"):
+            self.assertNotIn(value, json.dumps(converted))
+        for value in ("display_text", "synthetic", "route ID", "preserved as a note"):
+            self.assertTrue(any(value in warning for warning in warnings))
+
+    def test_rejects_empty_or_fully_filtered_transcripts(self):
+        for messages in ((), (message("user", text("observation"), kind="observation"),),
+                         (message("assistant", {"type": "thinking", "thinking": "hidden"}),)):
+            with self.subTest(messages=messages), self.assertRaisesRegex(ValueError, "no importable messages"):
+                snapshot(*messages)

@@ -72,7 +72,9 @@ def _resolve_tools(messages, warnings):
         calls = [block for block in run if block["type"] == "tool_use"]
         if not calls:
             continue
-        _, following = runs[index + 1]
+        following_role, following = runs[index + 1]
+        if following_role != "user":
+            continue
         results = [block for block in following if block["type"] == "tool_result"]
         if not results or following[:len(results)] != results:
             continue
@@ -155,14 +157,26 @@ def convert(transcript: dict, *, session_id: str, cwd: Path, updated_at: int | N
         if not isinstance(message.get("content"), list):
             raise ValueError(f"{where}: expected a content list")
         role = message["role"]
-        for key in sorted(message.keys() - {"role", "content", "timestamp"}):
-            if key != "kind" or message[key] != "turn":
-                warnings.append(f"{where}: message metadata {key!r} not imported")
+        for key in sorted(message.keys() - {"role", "content", "timestamp", "kind", "display_text"}):
+            warnings.append(f"{where}: message metadata {key!r} not imported")
         date = read_date(message.get("timestamp"), where)
         if date is not None:
             dates.append(date)
+        kind = message.get("kind", "turn")
+        display = message.get("display_text")
+        if kind != "turn" or (display is not None and (not isinstance(display, str) or not display)):
+            warnings.append(f"{where}: observation, synthetic, or malformed display message omitted")
+            # Keep a pairing boundary until tool resolution. A result after a
+            # hidden message must not close a preceding batch accidentally.
+            messages.append({"role": "omitted", "content": []})
+            continue
+        blocks = message["content"]
+        if display is not None:
+            if blocks != [_text(display)]:
+                warnings.append(f"{where}: replaced hidden model content with visible display_text")
+            blocks = [_text(display)]
         content = []
-        for position, block in enumerate(message["content"]):
+        for position, block in enumerate(blocks):
             converted = _block(block, f"{where}.content[{position}]", warnings)
             if converted is not None:
                 content.append(converted)
@@ -174,6 +188,9 @@ def convert(transcript: dict, *, session_id: str, cwd: Path, updated_at: int | N
             stored["timestamp"] = _utc(date)
         messages.append(stored)
     _resolve_tools(messages, warnings)
+    messages = [message for message in messages if message["role"] != "omitted"]
+    if not messages:
+        raise ValueError("Maki transcript contains no importable messages")
 
     for key in sorted(transcript.keys() - _METADATA):
         warnings.append(f"Maki metadata {key!r} not imported")
@@ -182,7 +199,9 @@ def convert(transcript: dict, *, session_id: str, cwd: Path, updated_at: int | N
     metadata = {}
     for key in ("title", "model"):
         value = transcript.get(key)
-        if isinstance(value, str):
+        if key == "model" and isinstance(value, str) and (not value.strip() or ":" in value or "@" in value):
+            warnings.append("Maki model with an empty or explicit route ID was not imported")
+        elif isinstance(value, str):
             metadata[key] = value
         elif value is not None:
             warnings.append(f"Maki {key} is not a string and was not imported")
